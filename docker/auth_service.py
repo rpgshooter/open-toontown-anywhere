@@ -3,10 +3,13 @@ D="/ot/data/phone_logs"; U="/ot/data/users.json"
 LOCK=threading.Lock()
 FAILS={}   # key -> [timestamps] of failed recovery attempts
 def load():
-    try: return json.load(open(U))
-    except Exception: return {"open_registration":True,"users":{}}
+    try:
+        with open(U) as f: return json.load(f)
+    except FileNotFoundError: return {"open_registration":True,"users":{}}
 def save(db):
-    json.dump(db,open(U+".tmp","w"),indent=1); os.replace(U+".tmp",U); os.chmod(U,0o666)
+    with open(U+".tmp","w") as f:
+        json.dump(db,f,indent=1); f.flush(); os.fsync(f.fileno())
+    os.replace(U+".tmp",U); os.chmod(U,0o666)
 def pbk(text,salt): return hashlib.pbkdf2_hmac("sha256",text.encode(),bytes.fromhex(salt),100000).hex()
 def norm(s): return " ".join(s.lower().split())
 def check_name_pw(name,pw):
