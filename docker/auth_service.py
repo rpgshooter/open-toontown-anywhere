@@ -29,11 +29,11 @@ def auth(text):
         if not hmac.compare_digest(u["hash"],pbk(pw,u["salt"])): return "That name is taken, or the password is wrong. New here? Try another name.",None
         if u.get("banned"): return "This account has been banned.",None
         return None,u
-def throttled(keys):
+def throttled(keys,limit=5):
     now=time.time()
     for k in keys:
         FAILS[k]=[t for t in FAILS.get(k,[]) if now-t<3600]
-        if len(FAILS[k])>=5: return True
+        if len(FAILS[k])>=limit: return True
     return False
 def note_fail(keys):
     now=time.time()
@@ -51,6 +51,7 @@ def set_recovery(text):
         db["users"][name]["rec"]={"salt":salt,"nick":pbk(nick,salt),"toon":pbk(toon,salt)}
         save(db)
     return None
+AUTH_FAIL_LIMIT_IP=20; AUTH_FAIL_LIMIT_NAME=100
 GENERIC="Those answers don't match. Ask a parent if you need help."
 def recover(text,ip):
     parts=text.split("\n")
@@ -73,7 +74,7 @@ def recover(text,ip):
             note_fail(keys); return GENERIC
         salt=os.urandom(16).hex(); u["salt"]=salt; u["hash"]=pbk(newpw,salt)
         save(db)
-    FAILS.pop("u:"+name,None)
+    FAILS.pop("u:"+name,None); FAILS.pop("auth-u:"+name,None)
     return None
 CLOG="/ot/data/logs/client.log"; CLOG_MAX=30*1024*1024; CLOG_RATE={}
 def client_log(ip,text):
@@ -637,8 +638,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path=="/auth":
             who=body.split(":",1)[0].strip().lower()
             if ip_banned(ip) and not (load()["users"].get(who) or {}).get("admin"): return self.reply(403,"This connection has been banned.")
+            keys=("auth-ip:"+ip,"auth-u:"+who)
+            if throttled(keys[:1],AUTH_FAIL_LIMIT_IP) or throttled(keys[1:],AUTH_FAIL_LIMIT_NAME): return self.reply(429,"Too many wrong passwords. Try again in an hour, or use Forgot password.")
             err,u=auth(body)
-            if err: return self.reply(403,err)
+            if err:
+                if u is None and who in load()["users"]: note_fail(keys)
+                return self.reply(403,err)
             note_ip(who,ip)
             return self.reply(200,"ok" if u.get("rec") else "setup",(("X-TTA-Token",play_token(who)),("Cache-Control","no-store")))
         if self.path=="/setrecovery":
