@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 import time
 import traceback
@@ -28,6 +30,20 @@ from toontown.toonbase import TTLocalizer
 
 # the moderator panel (docker/auth_service.py) marks banned accounts in the sign-in list
 USERS_FILE = '/ot/data/users.json'
+LOGIN_SECRET_FILE = '/ot/data/login_secret'
+
+
+def playTokenName(playToken):
+    try:
+        name, expiry, signature = str(playToken).split('|')
+        with open(LOGIN_SECRET_FILE) as secretFile:
+            secret = bytes.fromhex(secretFile.read().strip())
+        expected = hmac.new(secret, ('play|%s|%s' % (name, expiry)).encode(), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(signature, expected) and int(expiry) >= time.time():
+            return name
+    except (ValueError, OSError):
+        pass
+    return None
 
 
 def isBanned(playToken):
@@ -157,7 +173,15 @@ class LoginOperation(GameOperation):
         self.account = None
 
     def start(self, playToken):
-        self.playToken = playToken
+        name = playTokenName(playToken)
+        if name is None:
+            if config.GetBool('login-token-required', False):
+                self.playToken = str(playToken).split('|')[0][:40]
+                self.loginManager.air.writeServerEvent('play-token-rejected', self.sender, self.playToken)
+                self._handleCloseConnection('Your sign-in has expired. Please sign in again.')
+                return
+            name = playToken
+        playToken = self.playToken = name
         if isBanned(playToken):
             self.loginManager.air.writeServerEvent('banned-login', self.sender, self.playToken)
             self._handleCloseConnection('This account has been banned.')

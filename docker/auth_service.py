@@ -90,6 +90,14 @@ def client_log(ip,text):
 # ---- the moderator panel (/mod/): for accounts marked "admin" in users.json. The districts write who is playing to
 # MOD/online-<district>.json and carry out the commands left in MOD/cmd/ (toontown/ai/ModToolsAI.py).
 MOD="/ot/data/mod"; MOD_PAGE="/ot/mod.html"; MOD_LOG=os.path.join(MOD,"audit.log"); SESSION_HOURS=24*30
+LOGIN_SECRET="/ot/data/login_secret"; PLAY_TOKEN_HOURS=24
+def login_secret():
+    try: return bytes.fromhex(open(LOGIN_SECRET).read().strip())
+    except Exception:
+        s=os.urandom(32); open(LOGIN_SECRET,"w").write(s.hex()); os.chmod(LOGIN_SECRET,0o600); return s
+def play_token(name):
+    exp=str(int(time.time())+PLAY_TOKEN_HOURS*3600)
+    return name+"|"+exp+"|"+hmac.new(login_secret(),("play|"+name+"|"+exp).encode(),hashlib.sha256).hexdigest()
 def mod_secret():
     p=os.path.join(MOD,"secret")
     try: return bytes.fromhex(open(p).read().strip())
@@ -554,8 +562,10 @@ def push_auto_loop():
                 if not err: PUSH_AUTO_LAST[topic]=now
         except Exception: pass
 class H(http.server.BaseHTTPRequestHandler):
-    def reply(self,code,msg):
-        self.send_response(code); self.end_headers(); self.wfile.write(msg.encode())
+    def reply(self,code,msg,headers=()):
+        self.send_response(code)
+        for k,v in headers: self.send_header(k,v)
+        self.end_headers(); self.wfile.write(msg.encode())
     def reply_json(self,code,obj):
         b=json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type","application/json")
         self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(b)
@@ -630,7 +640,7 @@ class H(http.server.BaseHTTPRequestHandler):
             err,u=auth(body)
             if err: return self.reply(403,err)
             note_ip(who,ip)
-            return self.reply(200,"ok" if u.get("rec") else "setup")
+            return self.reply(200,"ok" if u.get("rec") else "setup",(("X-TTA-Token",play_token(who)),("Cache-Control","no-store")))
         if self.path=="/setrecovery":
             err=set_recovery(body); return self.reply(403 if err else 200,err or "ok")
         if self.path=="/recover":
